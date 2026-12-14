@@ -1,0 +1,33 @@
+---
+- name: Validate operating system
+  ansible.builtin.assert:
+    that:
+      - ansible_facts['distribution'] == 'Ubuntu'
+      - ansible_facts['architecture'] == 'x86_64'
+    fail_msg: >-
+      This role currently supports Ubuntu on x86_64 architecture.
+    success_msg: Operating system and architecture validated.
+
+- name: Validate minimum CPU requirements
+  ansible.builtin.assert:
+    that:
+      - ansible_facts['processor_vcpus'] | int >= 2
+    fail_msg: Kubernetes nodes require at least 2 CPUs.
+    success_msg: CPU requirements satisfied.
+
+- name: Validate minimum memory requirements
+  ansible.builtin.assert:
+    that:
+      - ansible_facts['memtotal_mb'] | int >= 2048
+    fail_msg: Kubernetes nodes require at least 2 GiB RAM.
+    success_msg: Memory requirements satisfied.
+
+- name: Install common prerequisite packages
+  ansible.builtin.apt:
+    name:
+      - ca-certificates
+      - curl
+      - gpg
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
