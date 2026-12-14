@@ -1,0 +1,10 @@
+---
+all:
+  children:
+    k8s_nodes:
+      hosts:
+        cka-control-plane:
+          ansible_host: 192.168.92.130
+          ansible_user: ben
+          ansible_python_interpreter: /usr/bin/python3.14
+          ansible_become_exe: /usr/bin/sudo.ws
