@@ -1,0 +1,8 @@
+---
+- name: Configure Kubernetes networking prerequisites
+  hosts: k8s_nodes
+  become: true
+  gather_facts: true
+
+  roles:
+    - networking
