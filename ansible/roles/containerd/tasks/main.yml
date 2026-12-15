@@ -1,0 +1,57 @@
+---
+- name: Install containerd
+  ansible.builtin.apt:
+    name: containerd
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Generate default containerd configuration
+  ansible.builtin.command:
+    cmd: containerd config default
+  register: containerd_default_config
+  changed_when: false
+
+- name: Validate generated containerd configuration
+  ansible.builtin.assert:
+    that:
+      - "'SystemdCgroup = false' in containerd_default_config.stdout"
+    fail_msg: >-
+      The generated containerd configuration does not contain the expected
+      SystemdCgroup setting. Review the containerd configuration format.
+
+- name: Configure containerd
+  ansible.builtin.template:
+    src: config.toml.j2
+    dest: /etc/containerd/config.toml
+    owner: root
+    group: root
+    mode: '0644'
+  notify: Restart containerd
+
+- name: Ensure containerd is enabled and started
+  ansible.builtin.service:
+    name: containerd
+    enabled: true
+    state: started
+
+- name: Apply pending containerd restart before validation
+  ansible.builtin.meta: flush_handlers
+
+- name: Verify containerd service is active
+  ansible.builtin.command:
+    cmd: systemctl is-active containerd
+  changed_when: false
+
+- name: Inspect effective containerd configuration
+  ansible.builtin.command:
+    cmd: containerd config dump
+  register: containerd_effective_config
+  changed_when: false
+
+- name: Verify systemd cgroup driver is enabled
+  ansible.builtin.assert:
+    that:
+      - "'SystemdCgroup = true' in containerd_effective_config.stdout"
+    fail_msg: >-
+      Containerd is not configured to use the systemd cgroup driver.
