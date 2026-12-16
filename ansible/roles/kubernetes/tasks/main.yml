@@ -1,0 +1,99 @@
+---
+- name: Ensure APT keyring directory exists
+  ansible.builtin.file:
+    path: /etc/apt/keyrings
+    state: directory
+    owner: root
+    group: root
+    mode: '0755'
+
+- name: Check whether Kubernetes signing keyring exists
+  ansible.builtin.stat:
+    path: /etc/apt/keyrings/kubernetes-apt-keyring.gpg
+  register: kubernetes_keyring
+
+- name: Download Kubernetes repository signing key
+  ansible.builtin.get_url:
+    url: "https://pkgs.k8s.io/core:/stable:/v{{ kubernetes_minor_version }}/deb/Release.key"
+    dest: /etc/apt/keyrings/kubernetes-apt-keyring.asc
+    owner: root
+    group: root
+    mode: '0644'
+  register: kubernetes_key_download
+
+- name: Convert Kubernetes signing key to GPG keyring format
+  ansible.builtin.command:
+    cmd: >-
+      gpg --dearmor --yes
+      --output /etc/apt/keyrings/kubernetes-apt-keyring.gpg
+      /etc/apt/keyrings/kubernetes-apt-keyring.asc
+  when: kubernetes_key_download.changed or not kubernetes_keyring.stat.exists
+  changed_when: true
+
+- name: Configure Kubernetes APT repository
+  ansible.builtin.copy:
+    dest: /etc/apt/sources.list.d/kubernetes.list
+    content: |
+      deb [signed-by=/etc/apt/keyrings/kubernetes-apt-keyring.gpg] https://pkgs.k8s.io/core:/stable:/v{{ kubernetes_minor_version }}/deb/ /
+    owner: root
+    group: root
+    mode: '0644'
+
+- name: Refresh APT package cache
+  ansible.builtin.apt:
+    update_cache: yes
+    cache_valid_time: 3600
+
+- name: Install Kubernetes components
+  ansible.builtin.apt:
+    name:
+      - "kubelet={{ kubernetes_package_version }}"
+      - "kubeadm={{ kubernetes_package_version }}"
+      - "kubectl={{ kubernetes_package_version }}"
+    state: present
+    allow_downgrade: true
+
+- name: Hold Kubernetes component versions
+  ansible.builtin.dpkg_selections:
+    name: "{{ item }}"
+    selection: hold
+  loop:
+    - kubelet
+    - kubeadm
+    - kubectl
+
+- name: Gather installed package information
+  ansible.builtin.package_facts:
+    manager: auto
+
+- name: Validate Kubernetes component versions
+  ansible.builtin.assert:
+    that:
+      - ansible_facts['packages']['kubelet'][0]['version'] == kubernetes_package_version
+      - ansible_facts['packages']['kubeadm'][0]['version'] == kubernetes_package_version
+      - ansible_facts['packages']['kubectl'][0]['version'] == kubernetes_package_version
+    fail_msg: >-
+      Installed Kubernetes component versions do not match the configured
+      version {{ kubernetes_package_version }}.
+    success_msg: All Kubernetes components have the expected version.
+
+- name: Check Kubernetes package hold selections
+  ansible.builtin.command:
+    cmd: "dpkg --get-selections {{ item }}"
+  register: kubernetes_package_selections
+  changed_when: false
+  loop:
+    - kubelet
+    - kubeadm
+    - kubectl
+
+- name: Validate Kubernetes package holds
+  ansible.builtin.assert:
+    that:
+      - item.stdout.split()[-1] == 'hold'
+    fail_msg: "{{ item.item }} is not held."
+    success_msg: "{{ item.item }} is held."
+    quiet: true
+  loop: "{{ kubernetes_package_selections.results }}"
+  loop_control:
+    label: "{{ item.item }}"
