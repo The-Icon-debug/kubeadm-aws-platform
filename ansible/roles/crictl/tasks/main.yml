@@ -1,0 +1,36 @@
+---
+- name: Download crictl archive
+  ansible.builtin.get_url:
+    url: "https://github.com/kubernetes-sigs/cri-tools/releases/download/{{ crictl_version }}/crictl-{{ crictl_version }}-linux-amd64.tar.gz"
+    dest: "/tmp/crictl-{{ crictl_version }}-linux-amd64.tar.gz"
+    mode: '0644'
+
+- name: Extract crictl binary
+  ansible.builtin.unarchive:
+    src: "/tmp/crictl-{{ crictl_version }}-linux-amd64.tar.gz"
+    dest: /usr/local/bin
+    remote_src: true
+    include:
+      - crictl
+    owner: root
+    group: root
+    mode: '0755'
+
+- name: Configure crictl endpoints
+  ansible.builtin.copy:
+    dest: /etc/crictl.yaml
+    content: |
+      runtime-endpoint: unix:///run/containerd/containerd.sock
+      image-endpoint: unix:///run/containerd/containerd.sock
+      timeout: 10
+      debug: false
+    owner: root
+    group: root
+    mode: '0644'
+
+- name: Verify crictl version
+  ansible.builtin.command:
+    cmd: crictl --version
+  register: crictl_version_output
+  changed_when: false
+  failed_when: "'crictl version ' ~ crictl_version not in crictl_version_output.stdout"

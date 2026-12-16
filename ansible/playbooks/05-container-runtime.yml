@@ -1,8 +1,9 @@
 ---
-- name: Install and configure container runtime
+- name: Install and configure container runtime and crictl
   hosts: k8s_nodes
   become: true
   gather_facts: true
 
   roles:
     - containerd
+    - crictl
