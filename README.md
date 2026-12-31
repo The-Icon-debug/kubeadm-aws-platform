@@ -2,7 +2,7 @@
 
 A hands-on infrastructure automation project demonstrating how to provision AWS infrastructure, prepare Linux hosts, bootstrap a Kubernetes cluster using `kubeadm`, and deploy containerized applications through Helm and Argo CD.
 
-The project brings together **Terraform, Ansible, Kubernetes, containerd, Calico, Helm, Argo CD and GitHub Actions** to build an end-to-end infrastructure and application delivery workflow.
+The project brings together **Terraform, Ansible, Kubernetes, Docker, containerd, Calico, Helm, Argo CD, Bash scripting and GitHub Actions** to build an end-to-end infrastructure and application delivery workflow.
 
 Development is incremental. The initial implementation uses a local VMware Ubuntu Server VM to develop and validate the Ansible configuration and Kubernetes bootstrap process before extending the platform to AWS EC2.
 
@@ -51,7 +51,7 @@ Ansible prepares Linux hosts for Kubernetes installation through focused playboo
 | `06-kubernetes-packages.yml` | Install and hold kubeadm, kubelet and kubectl versions |
 | `07-validation.yml` | Validate host, kernel, networking, runtime and Kubernetes package readiness |
 | `08-kubeadm.yml` | Render kubeadm configuration, initialise the control plane when required and validate API readiness |
-| `09-calico.yml` | Planned automation for Calico installation and network validation |
+| `09-calico.yml` | Install and configure Calico through the Tigera Operator and validate cluster networking |
 
 Reusable roles:
 
@@ -86,21 +86,34 @@ The Ansible kubeadm role:
 
 - Renders the configuration using inventory variables.
 - Checks for existing control-plane state.
-- Detects a potentially incomplete initialisation.
+- Detects potentially incomplete initialisation.
 - Runs `kubeadm init` only when the control plane has not already been initialised.
-- Waits for the Kubernetes API server readiness endpoint.
+- Waits for Kubernetes API server readiness.
 
 The initial local cluster was bootstrapped manually to understand the initialisation process. The Ansible role was subsequently developed and validated against this existing cluster, including its bootstrap guard and API readiness check.
 
-**CNI deployment**
+**Calico deployment**
 
-Calico is used as the cluster networking solution.
+Calico is used as the cluster networking solution and is installed through the Tigera Operator.
 
-The local cluster was initially configured manually using the Tigera Operator installation method. The intended Ansible automation will manage the Calico CRDs, operator, Installation custom resource and readiness validation.
+The Ansible Calico role:
 
-The selected network configuration is documented below.
+- Checks for representative Calico custom resource definitions and related resources.
+- Installs the Calico custom resource definitions when required.
+- Checks whether the Tigera Operator manifest requires changes before applying it.
+- Waits for the operator CRD and deployment to become available.
+- Renders the Calico Installation custom resource from Ansible variables.
+- Checks for differences before applying the Installation resource.
+- Waits for Calico components, CoreDNS and Kubernetes nodes to become ready.
+- Validates container runtime network readiness through `crictl`.
 
-Worker-node joining and multi-node validation will follow the CNI automation milestone.
+The Calico configuration is driven by inventory variables, including the Calico version, IP pool, block size, encapsulation, BGP setting and NAT behaviour.
+
+The local cluster has successfully deployed Calico using this approach. The complete Ansible workflow has also been executed against the existing cluster with zero changes on the subsequent run.
+
+Clean-install and partial-install recovery testing remain outstanding.
+
+Worker-node joining and multi-node validation are the next Kubernetes milestones.
 
 ### 4. Application delivery — Helm and Argo CD
 
@@ -117,7 +130,7 @@ The intended delivery process:
 
 ### 5. Workflow orchestration — GitHub Actions
 
-GitHub Actions will eventually orchestrate infrastructure provisioning, host configuration and application delivery.
+GitHub Actions will orchestrate infrastructure provisioning, host configuration and application delivery.
 
 The initial implementation will use manually triggered workflows (`workflow_dispatch`).
 
@@ -126,15 +139,13 @@ The intended workflow:
 1. Authenticate with AWS.
 2. Initialise and validate Terraform.
 3. Provision AWS infrastructure.
-4. Configure the provisioned hosts using Ansible.
+4. Configure provisioned hosts using Ansible.
 5. Bootstrap and configure Kubernetes.
 6. Deploy the application.
 
 AWS authentication will use GitHub Actions OIDC federation with IAM rather than long-lived AWS access keys stored as repository secrets.
 
 Workflows will incorporate least-privilege permissions, approval controls where appropriate, Terraform remote-state protection and safeguards against unintended resource creation or costs.
-
----
 
 ## Prerequisites
 
@@ -225,8 +236,6 @@ docker --version
 
 Docker is not required for the current Kubernetes host-preparation playbooks. Containerd is installed separately on the managed Kubernetes nodes.
 
----
-
 ## Remote Linux Host Access
 
 Ansible connects to managed Linux hosts over SSH.
@@ -273,7 +282,37 @@ ansible k8s_nodes -m ping -b -K
 
 The `-K` option prompts for the become password rather than storing it in the repository.
 
----
+### 4. Validate the managed host environment
+
+Before configuring a new Linux VM, inspect the available executable paths and Python installation:
+
+```bash
+command -v sudo
+command -v python3
+
+sudo --version
+python3 --version
+```
+
+Also inspect the Python interpreter Ansible detects:
+
+```bash
+ansible k8s_nodes -m setup -a 'filter=ansible_python*'
+```
+
+This helps identify differences between Linux distributions and Ubuntu releases, particularly where the sudo implementation or executable path differs.
+
+If required, define the interpreter or privilege-escalation executable in the host-specific inventory rather than hardcoding environment-specific paths into reusable roles.
+
+### 5. Configure automation-user privileges
+
+The automation account must have the privileges required to configure the host.
+
+For the local development environment, Ansible currently uses become-password prompting with `-K`.
+
+For the planned GitHub Actions workflow, the remote automation account will be configured with passwordless sudo (`NOPASSWD`) so the workflow can execute without interactive password prompts.
+
+This should be configured deliberately for the dedicated automation account, with appropriate access controls. Do not assume the sudo executable path or configuration is identical across different VMs.
 
 ## Repository Structure
 
@@ -310,17 +349,20 @@ kubeadm-aws-platform/
 │   │   ├── 07-validation.yml
 │   │   ├── 08-kubeadm.yml
 │   │   └── 09-calico.yml
-│   └── roles/
-│       ├── common/
-│       ├── swap/
-│       ├── kernel/
-│       ├── networking/
-│       ├── containerd/
-│       ├── crictl/
-│       ├── kubernetes/
-│       ├── validation/
-│       ├── kubeadm/
-│       └── calico/
+│   ├── roles/
+│   │   ├── common/
+│   │   ├── swap/
+│   │   ├── kernel/
+│   │   ├── networking/
+│   │   ├── containerd/
+│   │   ├── crictl/
+│   │   ├── kubernetes/
+│   │   ├── validation/
+│   │   ├── kubeadm/
+│   │   └── calico/
+│   ├── scripts/
+│   │   └── run-ansible.sh
+│   └── logs/
 │
 ├── kubernetes/
 │   ├── bootstrap/
@@ -340,7 +382,7 @@ kubeadm-aws-platform/
 
 The Terraform, Kubernetes and application directories represent the intended structure and will be populated as their implementation begins.
 
----
+Ansible execution logs are generated under `ansible/logs/` and should not be committed to source control.
 
 ## Ansible Configuration and Execution
 
@@ -366,25 +408,112 @@ ansible-inventory --graph
 ansible-inventory --host cka-control-plane
 ```
 
-### Execute playbooks
+### Execute playbooks using the orchestration script
 
-Syntax-check a playbook before execution:
+The project includes a Bash orchestration script:
+
+```text
+ansible/scripts/run-ansible.sh
+```
+
+The script provides a single entry point for running the host-preparation and cluster-bootstrap stages.
+
+From the script directory:
+
+```bash
+cd ansible/scripts
+```
+
+Display usage information:
+
+```bash
+./run-ansible.sh --help
+```
+
+The script supports three execution stages:
+
+| Stage | Playbooks | Responsibility |
+|---|---|---|
+| `prepare` | 01–07 | Prepare and validate Kubernetes hosts |
+| `bootstrap` | 08–09 | Initialise Kubernetes and install/configure Calico |
+| `all` | 01–09 | Execute the complete workflow |
+
+Examples:
+
+Run host preparation:
+
+```bash
+./run-ansible.sh prepare -K
+```
+
+Bootstrap Kubernetes and Calico:
+
+```bash
+./run-ansible.sh bootstrap -K
+```
+
+Execute all playbooks:
+
+```bash
+./run-ansible.sh all -K
+```
+
+Additional options:
+
+| Option | Purpose |
+|---|---|
+| `-h`, `--help` | Display usage information |
+| `-K`, `--ask-become-pass` | Prompt for the become password |
+| `-l`, `--limit HOST` | Restrict execution to a selected inventory host |
+| `--syntax-check` | Syntax-check the selected playbooks |
+| `--check`, `--dry-run` | Execute in Ansible check mode |
+| `--log-file PATH` | Specify the execution log file |
+
+For example, execute host preparation against a selected host:
+
+```bash
+./run-ansible.sh prepare -K -l cka-control-plane
+```
+
+Run syntax checks:
+
+```bash
+./run-ansible.sh all --syntax-check
+```
+
+Run in check mode:
+
+```bash
+./run-ansible.sh prepare -K --check
+```
+
+The script performs pre-flight validation, executes the selected playbooks sequentially, stops if a playbook fails and provides an execution summary.
+
+Execution logs are generated under:
+
+```text
+ansible/logs/
+```
+
+The script can also be used to specify an alternative log file through `--log-file`.
+
+### Direct playbook execution
+
+Individual playbooks remain independently executable.
+
+For example, from the `ansible/` directory:
 
 ```bash
 ansible-playbook --syntax-check playbooks/08-kubeadm.yml
-```
 
-Execute it:
-
-```bash
 ansible-playbook playbooks/08-kubeadm.yml -K
 ```
 
-The same approach applies to the other playbooks.
+The orchestration script is the preferred entry point for executing the complete preparation and bootstrap stages. Direct execution remains useful for focused development and troubleshooting.
 
 ### Validate the node
 
-Run the pre-bootstrap validation:
+The validation playbook can be executed independently:
 
 ```bash
 ansible-playbook --syntax-check playbooks/07-validation.yml
@@ -404,8 +533,6 @@ The validation role checks:
 - Kubernetes component versions and package holds.
 
 The validation playbook is read-only. It verifies the resulting system state without attempting to repair or modify it.
-
----
 
 ## Local Development Environment
 
@@ -457,13 +584,13 @@ The cluster uses the Tigera Operator installation method.
 
 VXLAN provides encapsulated Pod-to-Pod traffic between nodes, while BGP is disabled. The AWS security groups will therefore need to permit the required VXLAN traffic between cluster nodes.
 
-Calico's default IPAM manages its own IP address pool. In this implementation, its pool is `10.244.0.0/16`, divided into `/26` blocks. This is distinct from the Kubernetes node PodCIDR allocation performed by the controller manager.
+Calico's IPAM manages its own IP address pool. In this implementation, its pool is `10.244.0.0/16`, divided into `/26` blocks.
 
 ### Implementation decisions
 
 **Inventory and privilege escalation**
 
-Host-specific connection details are kept in the inventory rather than embedded in reusable roles.
+Host-specific connection details are kept in inventory rather than embedded in reusable roles.
 
 The local Ubuntu 26.04 VM uses `sudo-rs`. During initial Ansible execution, normal sudo invocation resulted in privilege-escalation prompt timeouts.
 
@@ -473,7 +600,7 @@ The local inventory therefore defines:
 ansible_become_exe: /usr/bin/sudo.ws
 ```
 
-This is deliberately host-specific. Future AWS Ubuntu instances are expected to use the standard sudo executable.
+This is deliberately host-specific. Future AWS Ubuntu instances are expected to use the standard sudo executable, but the actual path will be verified on each new VM.
 
 **Swap configuration**
 
@@ -495,13 +622,23 @@ The local configuration explicitly defines the API server advertise address, CRI
 
 The bootstrap role checks existing cluster state before running `kubeadm init`. This prevents accidental reinitialisation when the role is executed against an existing cluster.
 
+**Calico configuration**
+
+Calico configuration is generated from Ansible inventory variables.
+
+The role uses `kubectl diff` to determine whether the Tigera Operator manifest or Calico Installation resource requires an update before applying changes.
+
+This avoids unnecessary apply operations when the desired and live configurations match. The role also validates the resulting cluster networking state.
+
 **Idempotency**
 
 Playbooks are executed repeatedly to verify that the desired state has been reached.
 
-A successful second execution should report `changed=0` when no further configuration changes are required.
+A successful subsequent execution should report `changed=0` when no further configuration changes are required.
 
----
+The complete nine-playbook workflow has been executed successfully against the existing local cluster. The subsequent run reported zero changes and zero failures.
+
+Clean-install testing, partial-install recovery testing and controlled configuration-change testing remain outstanding.
 
 ## Design Principles
 
@@ -525,7 +662,7 @@ A successful second execution should report `changed=0` when no further configur
 | 5 | Node readiness validation | Implemented and locally validated |
 | 6 | Manual kubeadm control-plane initialisation | Implemented and validated |
 | 7 | Ansible kubeadm bootstrap automation | Implemented; validated against existing cluster |
-| 8 | Calico CNI automation | In progress |
+| 8 | Calico CNI automation | Implemented; validated against existing cluster |
 | 9 | Worker-node joining and multi-node validation | Planned |
 | 10 | Terraform AWS infrastructure provisioning | Planned |
 | 11 | Ansible configuration against AWS EC2 | Planned |
@@ -576,23 +713,14 @@ These controls will be introduced progressively through separate, reusable and c
 
 The project has established a repeatable Ansible-based process for preparing and validating a Linux host for Kubernetes.
 
-A local Kubernetes control plane has been bootstrapped using kubeadm, and Calico has been deployed successfully using the Tigera Operator. The cluster has been validated with a running workload and working Kubernetes Service networking.
+A local Kubernetes control plane has been bootstrapped using kubeadm, and Calico has been deployed successfully using the Tigera Operator.
 
-Ansible automation for kubeadm control-plane initialisation has been implemented and tested against the existing cluster. The next milestone is automating Calico deployment and validation, followed by worker-node registration.
+The nine Ansible playbooks now cover host preparation, Kubernetes package installation, validation, kubeadm control-plane bootstrap and Calico deployment.
+
+The complete orchestration workflow has been executed successfully against the existing local cluster. All nine playbooks completed without failures, and the subsequent run reported zero configuration changes.
+
+The next milestones are validating the automation on a fresh VM, testing configuration-change behaviour, joining worker nodes and extending the platform to AWS infrastructure.
 
 The longer-term objective is to provision and configure a reproducible multi-node Kubernetes platform on AWS, followed by application delivery through Helm, Argo CD and GitHub Actions.
 
 Architecture decisions, implementation details, validation results and lessons learned will be maintained alongside the code.
-
-
-
-
-```
-implement Calico using the same approach:
-- Pin the release using calico_version.
-- Install the Calico CRDs.
-- Deploy the Tigera Operator.
-- Render the Installation custom resource from your existing variables.
-- Wait for Calico and CoreDNS to become healthy.
-- Verify the Kubernetes node reaches Ready.
-```
