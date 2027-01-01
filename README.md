@@ -115,37 +115,118 @@ Clean-install and partial-install recovery testing remain outstanding.
 
 Worker-node joining and multi-node validation are the next Kubernetes milestones.
 
-### 4. Application delivery — Helm and Argo CD
+### 4. Application delivery — Docker, Helm and Argo CD
 
-A Node.js application using Express and MongoDB will demonstrate containerisation and GitOps-based deployment.
+The project integrates an existing Node.js application built with Express and MongoDB.
 
-The intended delivery process:
+The application source is maintained in:
 
-1. Develop and build the application.
-2. Build and publish the container image to Amazon ECR.
-3. Package the Kubernetes deployment configuration as a Helm chart.
-4. Store application and deployment configuration in Git.
-5. Configure Argo CD to monitor the repository.
-6. Deploy and reconcile the application through GitOps.
+`applications/user-app/`
+
+The application includes:
+
+- Express-based API and web interface.
+- MongoDB integration using Mongoose.
+- JWT-based authentication.
+- Password hashing using bcrypt.
+- Dockerfile and Docker Compose configurations.
+- Bash automation for building and publishing container images.
+
+**Container image build**
+
+The application image is built and published using:
+
+`applications/user-app/scripts/build-image.sh`
+
+The script supports configurable image names and tags, and an optional `latest` tag.
+
+The current implementation publishes images to Docker Hub. The image repository and tag are configurable through the script.
+
+**Helm chart**
+
+The application is packaged in:
+
+`gitops/charts/user-app/`
+
+The chart includes:
+
+- Application Deployment and Service.
+- MongoDB Deployment and Service.
+- ConfigMap configuration.
+- PersistentVolume and PersistentVolumeClaim templates.
+- Configurable application and database image settings.
+- References to an existing Kubernetes Secret.
+
+Environment-specific values are separated into:
+
+| Values file | Purpose |
+|---|---|
+| `values.yaml` | Common application and database configuration |
+| `values-local.yaml` | Local kubeadm lab storage configuration |
+| `values-aws.yaml` | Intended AWS storage configuration using the `gp3` StorageClass |
+
+The local configuration uses a hostPath-backed PersistentVolume at `/mnt/data/mongo`. The AWS values file is prepared for a storage class named `gp3`; the AWS storage integration remains part of the future AWS implementation.
+
+**Argo CD GitOps integration**
+
+Argo CD manages application deployment using the Application manifest:
+
+`gitops/argocd/application.yaml`
+
+The current Application:
+
+- Tracks the platform Git repository's `main` branch.
+- References the Helm chart under `gitops/charts/user-app`.
+- Uses `values-local.yaml` for the local kubeadm lab.
+- Deploys into the `user-app` namespace.
+- Enables automated synchronisation, pruning and self-healing.
+- Creates the destination namespace when required.
+
+The Argo CD helper scripts are:
+
+| Script | Responsibility |
+|---|---|
+| `install-argocd.sh` | Install Argo CD into an explicitly selected Kubernetes context |
+| `apply-application.sh` | Apply the user-app Argo CD Application manifest to an explicitly selected context |
+
+Both scripts accept explicit Kubernetes context selection. The installer also supports a kubeconfig path and standard or HA installation profiles.
+
+This avoids relying on whichever Kubernetes context happens to be active on the local machine.
+
+**Validated local deployment**
+
+The application has been deployed successfully to the local kubeadm cluster through Argo CD.
+
+Validation includes:
+
+- Application and MongoDB pods reaching Running state.
+- PersistentVolume and PersistentVolumeClaim binding.
+- Application readiness and liveness endpoints returning HTTP 200.
+- Argo CD reporting the Application as `Synced` and `Healthy`.
+- Automated self-healing after a manual replica-count change.
+
+The local application deployment and GitOps reconciliation have therefore been validated end to end.
 
 ### 5. Workflow orchestration — GitHub Actions
 
 GitHub Actions will orchestrate infrastructure provisioning, host configuration and application delivery.
 
-The initial implementation will use manually triggered workflows (`workflow_dispatch`).
+The intended implementation uses manually triggered workflows (`workflow_dispatch`).
 
-The intended workflow:
+The future AWS workflow will:
 
 1. Authenticate with AWS.
 2. Initialise and validate Terraform.
 3. Provision AWS infrastructure.
 4. Configure provisioned hosts using Ansible.
 5. Bootstrap and configure Kubernetes.
-6. Deploy the application.
+6. Deploy the application through the GitOps workflow.
 
 AWS authentication will use GitHub Actions OIDC federation with IAM rather than long-lived AWS access keys stored as repository secrets.
 
 Workflows will incorporate least-privilege permissions, approval controls where appropriate, Terraform remote-state protection and safeguards against unintended resource creation or costs.
+
+**Workflow boundary:** GitHub Actions workflows are intended for AWS infrastructure and deployment operations. They will not target the local VMware kubeadm lab. Local development and testing will continue to use the repository's Bash scripts and explicit Kubernetes context selection.
 
 ## Prerequisites
 
@@ -162,6 +243,7 @@ The following tools are required across the development and deployment workflow.
 | Ansible Core | Linux host configuration |
 | Docker Engine | Application container image builds |
 | kubectl | Kubernetes cluster administration |
+| curl | Downloading the Argo CD installation manifest |
 
 Terraform, AWS CLI, Docker and Ansible are required for their respective implementation stages. Not every tool is needed to execute the current local Ansible playbooks.
 
@@ -222,7 +304,7 @@ The project was initially developed and tested with Ansible Core 2.21.5 and Pyth
 
 ### Install Docker
 
-Docker Engine will be used for building the Node.js application image.
+Docker Engine is used for building the Node.js application image.
 
 Follow the official installation instructions:
 
@@ -232,9 +314,22 @@ Verify:
 
 ```bash
 docker --version
+docker info
 ```
 
 Docker is not required for the current Kubernetes host-preparation playbooks. Containerd is installed separately on the managed Kubernetes nodes.
+
+### Install kubectl
+
+Follow the official Kubernetes installation instructions:
+
+https://kubernetes.io/docs/tasks/tools/
+
+Verify:
+
+```bash
+kubectl version --client
+```
 
 ## Remote Linux Host Access
 
@@ -316,22 +411,12 @@ This should be configured deliberately for the dedicated automation account, wit
 
 ## Repository Structure
 
-The repository evolves as implementation progresses.
+The repository is organised around infrastructure automation, application source code and GitOps deployment.
 
 ```text
 kubeadm-aws-platform/
 │
 ├── README.md
-│
-├── terraform/
-│   ├── providers.tf
-│   ├── variables.tf
-│   ├── outputs.tf
-│   ├── main.tf
-│   ├── networking.tf
-│   ├── security-groups.tf
-│   ├── iam.tf
-│   └── ec2.tf
 │
 ├── ansible/
 │   ├── ansible.cfg
@@ -360,29 +445,50 @@ kubeadm-aws-platform/
 │   │   ├── validation/
 │   │   ├── kubeadm/
 │   │   └── calico/
-│   ├── scripts/
-│   │   └── run-ansible.sh
-│   └── logs/
+│   └── scripts/
+│       └── run-ansible.sh
 │
-├── kubernetes/
-│   ├── bootstrap/
-│   ├── networking/
-│   └── argocd/
+├── applications/
+│   └── user-app/
+│       ├── Dockerfile
+│       ├── package.json
+│       ├── package-lock.json
+│       ├── index.js
+│       ├── db.js
+│       ├── middleware/
+│       ├── models/
+│       ├── routes/
+│       ├── public/
+│       └── scripts/
+│           └── build-image.sh
 │
-└── applications/
-    └── nodejs-app/
-        ├── src/
-        ├── Dockerfile
-        └── helm/
-            └── nodejs-app/
-                ├── Chart.yaml
-                ├── values.yaml
-                └── templates/
+└── gitops/
+    ├── argocd/
+    │   ├── application.yaml
+    │   ├── install-argocd.sh
+    │   └── apply-application.sh
+    │
+    └── charts/
+        └── user-app/
+            ├── Chart.yaml
+            ├── values.yaml
+            ├── values-local.yaml
+            ├── values-aws.yaml
+            └── templates/
+                ├── configmap.yaml
+                ├── mongo-pv.yaml
+                ├── mongo-pvc.yaml
+                ├── mongodb-deployment.yaml
+                ├── mongodb-service.yaml
+                ├── user-app-deployment.yaml
+                └── user-app-service.yaml
 ```
 
-The Terraform, Kubernetes and application directories represent the intended structure and will be populated as their implementation begins.
+Terraform configuration and GitHub Actions workflows will be introduced in their respective implementation phases.
 
 Ansible execution logs are generated under `ansible/logs/` and should not be committed to source control.
+
+Local Kubernetes Secret files are also excluded from source control.
 
 ## Ansible Configuration and Execution
 
@@ -398,7 +504,7 @@ This explicitly selects the project's Ansible configuration.
 
 It is necessary in the current WSL development environment because Ansible may ignore automatic configuration-file discovery when the repository resides on a world-writable Windows-mounted filesystem.
 
-The project configuration defines the inventory location and role search path.
+The project configuration defines the default inventory location and role search path.
 
 ### Inspect inventory
 
@@ -408,6 +514,10 @@ ansible-inventory --graph
 ansible-inventory --host cka-control-plane
 ```
 
+The default inventory is `inventory/lab.yml`.
+
+An alternative inventory can be selected explicitly when required.
+
 ### Execute playbooks using the orchestration script
 
 The project includes a Bash orchestration script:
@@ -416,9 +526,7 @@ The project includes a Bash orchestration script:
 ansible/scripts/run-ansible.sh
 ```
 
-The script provides a single entry point for running the host-preparation and cluster-bootstrap stages.
-
-From the script directory:
+From the Ansible scripts directory:
 
 ```bash
 cd ansible/scripts
@@ -440,11 +548,25 @@ The script supports three execution stages:
 
 Examples:
 
-Run host preparation:
+Run host preparation using the default local lab inventory:
 
 ```bash
 ./run-ansible.sh prepare -K
 ```
+
+Explicitly select the local lab inventory:
+
+```bash
+./run-ansible.sh prepare -i inventory/lab.yml -K
+```
+
+Select an alternative inventory:
+
+```bash
+./run-ansible.sh prepare -i inventory/aws.yml
+```
+
+The AWS inventory is intended for the future AWS environment.
 
 Bootstrap Kubernetes and Calico:
 
@@ -456,23 +578,6 @@ Execute all playbooks:
 
 ```bash
 ./run-ansible.sh all -K
-```
-
-Additional options:
-
-| Option | Purpose |
-|---|---|
-| `-h`, `--help` | Display usage information |
-| `-K`, `--ask-become-pass` | Prompt for the become password |
-| `-l`, `--limit HOST` | Restrict execution to a selected inventory host |
-| `--syntax-check` | Syntax-check the selected playbooks |
-| `--check`, `--dry-run` | Execute in Ansible check mode |
-| `--log-file PATH` | Specify the execution log file |
-
-For example, execute host preparation against a selected host:
-
-```bash
-./run-ansible.sh prepare -K -l cka-control-plane
 ```
 
 Run syntax checks:
@@ -487,7 +592,19 @@ Run in check mode:
 ./run-ansible.sh prepare -K --check
 ```
 
-The script performs pre-flight validation, executes the selected playbooks sequentially, stops if a playbook fails and provides an execution summary.
+Additional options:
+
+| Option | Purpose |
+|---|---|
+| `-h`, `--help` | Display usage information |
+| `-i`, `--inventory PATH` | Select an inventory file |
+| `-K`, `--ask-become-pass` | Prompt for the become password |
+| `-l`, `--limit HOST` | Restrict execution to a selected inventory host |
+| `--syntax-check` | Syntax-check the selected playbooks |
+| `--check`, `--dry-run` | Execute in Ansible check mode |
+| `--log-file PATH` | Specify the execution log file |
+
+The script supports pre-flight validation, sequential playbook execution, failure handling and execution summaries.
 
 Execution logs are generated under:
 
@@ -495,7 +612,7 @@ Execution logs are generated under:
 ansible/logs/
 ```
 
-The script can also be used to specify an alternative log file through `--log-file`.
+Log files are appended to rather than overwritten.
 
 ### Direct playbook execution
 
@@ -533,6 +650,145 @@ The validation role checks:
 - Kubernetes component versions and package holds.
 
 The validation playbook is read-only. It verifies the resulting system state without attempting to repair or modify it.
+
+## Application and GitOps Deployment
+
+This section describes the current local deployment workflow. It does not configure AWS infrastructure.
+
+### 1. Prepare the application Secret
+
+The Helm chart references an existing Kubernetes Secret named `user-app-secret`.
+
+The Secret must contain these keys:
+
+- `JWT_SECRET`
+- `MONGO_PASSWORD`
+- `MONGO_URI`
+- `MONGO_USER`
+
+Create the Secret in the `user-app` namespace using your own credentials. Do not commit the Secret manifest or credential values to Git.
+
+### 2. Install Argo CD
+
+Select the intended Kubernetes context explicitly.
+
+For the local kubeadm lab:
+
+```bash
+gitops/argocd/install-argocd.sh \
+    --context kubernetes-admin@kubernetes \
+    --kubeconfig "$HOME/.kube/cka-config" \
+    --profile standard
+```
+
+The installer supports:
+
+- Explicit Kubernetes context selection.
+- An optional kubeconfig path.
+- A configurable Argo CD version.
+- A configurable installation namespace.
+- Standard and HA installation profiles.
+- Readiness checks for the installed components.
+
+### 3. Apply the Argo CD Application
+
+```bash
+gitops/argocd/apply-application.sh \
+    --kubeconfig "$HOME/.kube/cka-config" \
+    --context kubernetes-admin@kubernetes
+```
+
+The script applies `gitops/argocd/application.yaml` to the selected cluster.
+
+Argo CD then retrieves the Helm chart from Git and reconciles the desired application state.
+
+### 4. Validate deployment
+
+Check the Argo CD Application:
+
+```bash
+kubectl --context kubernetes-admin@kubernetes \
+    --kubeconfig "$HOME/.kube/cka-config" \
+    get applications -n argocd
+```
+
+Check the application workloads:
+
+```bash
+kubectl --context kubernetes-admin@kubernetes \
+    --kubeconfig "$HOME/.kube/cka-config" \
+    get pods -n user-app
+```
+
+Check persistent storage:
+
+```bash
+kubectl --context kubernetes-admin@kubernetes \
+    --kubeconfig "$HOME/.kube/cka-config" \
+    get pv,pvc -n user-app
+```
+
+The local values file uses a hostPath-backed volume. Ensure `/mnt/data/mongo` exists on the Kubernetes node and has suitable permissions before deploying MongoDB.
+
+### 5. Verify application health
+
+The application exposes readiness and liveness endpoints:
+
+```text
+/health/ready
+/health/live
+```
+
+The service can be accessed locally using port forwarding:
+
+```bash
+kubectl --context kubernetes-admin@kubernetes \
+    --kubeconfig "$HOME/.kube/cka-config" \
+    port-forward -n user-app svc/user-app-svc 4000:4000
+```
+
+In another terminal:
+
+```bash
+curl http://localhost:4000/health/ready
+
+curl http://localhost:4000/health/live
+```
+
+### 6. GitOps reconciliation
+
+The Argo CD Application enables automated sync, pruning and self-healing.
+
+Changes to the tracked Git configuration are reconciled by Argo CD. Manual changes that cause drift from the desired state are also corrected through self-healing.
+
+### Retrieve the Initial Admin Password
+
+After installing Argo CD, retrieve the initial admin password from its Kubernetes Secret:
+
+```bash
+# Get the current Kubernetes context
+CONTEXT=$(kubectl config current-context)
+
+# Retrieve and decode the initial Argo CD admin password
+kubectl --context "$CONTEXT" \
+  --namespace argocd \
+  get secret argocd-initial-admin-secret \
+  -o jsonpath="{.data.password}" | base64 --decode
+
+echo
+```
+
+- **Username:** `admin`
+- **Password:** Retrieved from the `argocd-initial-admin-secret` Kubernetes Secret.
+- **Context:** Automatically uses the currently selected kubectl context.
+
+If you're using a separate kubeconfig, set it before running the commands:
+
+```bash
+export KUBECONFIG="$HOME/.kube/cka-config"
+```
+
+Keep the password secure. Do not commit it to the repository or expose it in logs. The initial password Secret may be deleted after changing the admin password.
 
 ## Local Development Environment
 
@@ -666,10 +922,12 @@ Clean-install testing, partial-install recovery testing and controlled configura
 | 9 | Worker-node joining and multi-node validation | Planned |
 | 10 | Terraform AWS infrastructure provisioning | Planned |
 | 11 | Ansible configuration against AWS EC2 | Planned |
-| 12 | Node.js application and Helm chart | Planned |
-| 13 | Argo CD GitOps integration | Planned |
-| 14 | GitHub Actions orchestration | Planned |
-| 15 | End-to-end validation, documentation and teardown | Planned |
+| 12 | Node.js application containerisation and image publishing | Implemented; Docker Hub |
+| 13 | Helm chart and local Kubernetes deployment | Implemented and validated |
+| 14 | Argo CD GitOps integration | Implemented and validated locally |
+| 15 | AWS application deployment configuration and validation | Planned |
+| 16 | GitHub Actions AWS orchestration | Planned |
+| 17 | End-to-end validation, documentation and teardown | In progress |
 
 ### Future security and hardening milestones
 
@@ -715,11 +973,15 @@ The project has established a repeatable Ansible-based process for preparing and
 
 A local Kubernetes control plane has been bootstrapped using kubeadm, and Calico has been deployed successfully using the Tigera Operator.
 
-The nine Ansible playbooks now cover host preparation, Kubernetes package installation, validation, kubeadm control-plane bootstrap and Calico deployment.
+The nine Ansible playbooks cover host preparation, Kubernetes package installation, validation, kubeadm control-plane bootstrap and Calico deployment.
 
 The complete orchestration workflow has been executed successfully against the existing local cluster. All nine playbooks completed without failures, and the subsequent run reported zero configuration changes.
 
-The next milestones are validating the automation on a fresh VM, testing configuration-change behaviour, joining worker nodes and extending the platform to AWS infrastructure.
+The Node.js application has been integrated into the platform repository, containerised and published to Docker Hub. Its Helm chart has been deployed through Argo CD to the local kubeadm cluster.
+
+Argo CD reports the application as `Synced` and `Healthy`, and automated self-healing has been validated.
+
+The next milestones are validating the Kubernetes automation on a fresh VM, testing configuration-change behaviour, joining worker nodes and extending the platform to AWS infrastructure.
 
 The longer-term objective is to provision and configure a reproducible multi-node Kubernetes platform on AWS, followed by application delivery through Helm, Argo CD and GitHub Actions.
 
