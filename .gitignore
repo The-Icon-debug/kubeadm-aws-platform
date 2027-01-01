@@ -31,3 +31,9 @@ terraform.rc
 *.key
 *.p12
 *.pfx
+# Local Argo CD lab state
+**/.argocd-lab/
+
+# Kubernetes secrets - actual local secret files
+**/user-app-secret.yaml
+**/argocd-git-secret.yaml
