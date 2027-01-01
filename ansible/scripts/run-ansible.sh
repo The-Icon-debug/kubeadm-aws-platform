@@ -1,4 +1,3 @@
-
 #!/usr/bin/env bash
 
 # =============================================================================
@@ -8,6 +7,10 @@
 #   prepare    Playbooks 01-07
 #   bootstrap  Playbooks 08-09
 #   all        All nine playbooks
+#
+# Inventory:
+#   Defaults to the inventory configured in ansible.cfg.
+#   Supports explicit inventory selection with -i / --inventory.
 #
 # =============================================================================
 
@@ -102,6 +105,9 @@ Stages:
 Options:
   -h, --help                Display this help message
 
+  -i, --inventory PATH     Select an inventory file.
+                            Defaults to the inventory in ansible.cfg.
+
   -K, --ask-become-pass     Prompt for privilege escalation password
 
   -l, --limit HOST          Limit execution to specified hosts
@@ -119,8 +125,14 @@ Options:
 Examples:
   ./$SCRIPT_NAME --help
 
-  # Normal execution
+  # Normal execution using the default lab inventory
   ./$SCRIPT_NAME prepare -K
+
+  # Explicitly select the lab inventory
+  ./$SCRIPT_NAME prepare -i inventory/lab.yml -K
+
+  # Select the AWS inventory
+  ./$SCRIPT_NAME prepare -i inventory/aws.yml
 
   # Validate playbook syntax
   ./$SCRIPT_NAME prepare --syntax-check
@@ -131,11 +143,16 @@ Examples:
   # Bootstrap a specific node
   ./$SCRIPT_NAME bootstrap -l cka-control-plane -K
 
+  # Bootstrap using the AWS inventory
+  ./$SCRIPT_NAME bootstrap -i inventory/aws.yml
+
   # Custom log file
   ./$SCRIPT_NAME all -K --log-file logs/bootstrap.log
 
 Notes:
-  - Inventory is read from ansible.cfg.
+  - Inventory defaults to the setting in ansible.cfg.
+  - Explicit inventory paths override the configured default.
+  - Relative inventory paths are resolved from the Ansible project directory.
   - Playbooks execute sequentially.
   - Execution stops when a playbook fails.
   - Syntax validation does not configure remote nodes.
@@ -150,6 +167,7 @@ EOF
 # -----------------------------------------------------------------------------
 
 STAGE=""
+INVENTORY_FILE=""
 ASK_BECOME_PASS=false
 HOST_LIMIT=""
 SYNTAX_CHECK=false
@@ -175,6 +193,21 @@ while [[ $# -gt 0 ]]; do
 
             STAGE="$1"
             shift
+            ;;
+
+        -i|--inventory)
+            if [[ $# -lt 2 || -z "$2" || "$2" == -* ]]; then
+                error "Option '$1' requires an inventory path."
+                exit 2
+            fi
+
+            if [[ -n "$INVENTORY_FILE" ]]; then
+                error "The inventory option may only be specified once."
+                exit 2
+            fi
+
+            INVENTORY_FILE="$2"
+            shift 2
             ;;
 
         -K|--ask-become-pass)
@@ -336,6 +369,16 @@ done
 
 cd "$ANSIBLE_DIR"
 
+# Resolve explicit inventory path.
+if [[ -n "$INVENTORY_FILE" && "$INVENTORY_FILE" != /* ]]; then
+    INVENTORY_FILE="$ANSIBLE_DIR/$INVENTORY_FILE"
+fi
+
+if [[ -n "$INVENTORY_FILE" && ! -f "$INVENTORY_FILE" ]]; then
+    error "Inventory file not found: $INVENTORY_FILE"
+    exit 1
+fi
+
 # Confirm selected playbooks exist before execution.
 for playbook in "${PLAYBOOKS[@]}"; do
     if [[ ! -f "playbooks/$playbook" ]]; then
@@ -344,9 +387,16 @@ for playbook in "${PLAYBOOKS[@]}"; do
     fi
 done
 
+# Build inventory arguments once and reuse them.
+INVENTORY_ARGS=()
+
+if [[ -n "$INVENTORY_FILE" ]]; then
+    INVENTORY_ARGS=(-i "$INVENTORY_FILE")
+fi
+
 info "Validating Ansible inventory..."
 
-if ! ansible-inventory --list >/dev/null; then
+if ! ansible-inventory "${INVENTORY_ARGS[@]}" --list >/dev/null; then
     error "Ansible inventory validation failed."
     exit 1
 fi
@@ -360,7 +410,7 @@ success "Pre-flight validation completed."
 section "ANSIBLE ORCHESTRATION"
 
 info "Stage:          $STAGE"
-info "Inventory:      Configured in ansible.cfg"
+info "Inventory:      ${INVENTORY_FILE:-Configured in ansible.cfg}"
 info "Host limit:     ${HOST_LIMIT:-All inventory hosts}"
 info "Become prompt:  $ASK_BECOME_PASS"
 info "Syntax check:   $SYNTAX_CHECK"
@@ -382,7 +432,7 @@ for index in "${!PLAYBOOKS[@]}"; do
 
     section "PLAYBOOK $((index + 1))/${#PLAYBOOKS[@]}: $PLAYBOOK"
 
-    ANSIBLE_ARGS=()
+    ANSIBLE_ARGS=("${INVENTORY_ARGS[@]}")
 
     if [[ "$ASK_BECOME_PASS" == true ]]; then
         ANSIBLE_ARGS+=(--ask-become-pass)
