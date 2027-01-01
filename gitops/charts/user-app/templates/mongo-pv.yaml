@@ -1,0 +1,17 @@
+{{- if and .Values.mongodb.enabled .Values.mongodb.persistence.enabled .Values.mongodb.persistence.createPV }}
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: mongo-pv
+  labels:
+    type: local
+spec:
+  storageClassName: {{ .Values.mongodb.persistence.storageClassName | quote }}
+  capacity:
+    storage: {{ .Values.mongodb.persistence.size }}
+  accessModes:
+    {{- toYaml .Values.mongodb.persistence.accessModes | nindent 4 }}
+  hostPath:
+    path: {{ .Values.mongodb.persistence.hostPath | quote }}
+    type: DirectoryOrCreate
+{{- end }}

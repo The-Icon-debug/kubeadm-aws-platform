@@ -1,10 +1,11 @@
+{{- if .Values.mongodb.enabled }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: mongo-deployment
-  namespace: user-app
+  namespace: {{ .Release.Namespace }}
 spec:
-  replicas: 1
+  replicas: {{ .Values.mongodb.replicaCount }}
   selector:
     matchLabels:
       app: mongo
@@ -13,34 +14,38 @@ spec:
       labels:
         app: mongo
     spec:
+      {{- if .Values.mongodb.persistence.enabled }}
       volumes:
         - name: mongo-storage
           persistentVolumeClaim:
             claimName: mongo-pvc
+      {{- end }}
       containers:
         - name: mongo
-          image: mongo:latest
+          image: "{{ .Values.mongodb.image.repository }}:{{ .Values.mongodb.image.tag }}"
+          imagePullPolicy: {{ .Values.mongodb.image.pullPolicy }}
           ports:
-            - containerPort: 27017
+            - containerPort: {{ .Values.mongodb.containerPort }}
           resources: {}
+          {{- if .Values.mongodb.persistence.enabled }}
           volumeMounts:
             - name: mongo-storage
               mountPath: /data/db
+          {{- end }}
           env:
             - name: MONGO_INITDB_ROOT_USERNAME
               valueFrom:
                 secretKeyRef:
-                  name: user-app-secret
-                  key: MONGO_USER
-
+                  name: {{ .Values.secrets.existingSecret }}
+                  key: {{ .Values.secrets.mongoUserKey }}
             - name: MONGO_INITDB_ROOT_PASSWORD
               valueFrom:
                 secretKeyRef:
-                  name: user-app-secret
-                  key: MONGO_PASSWORD
-
+                  name: {{ .Values.secrets.existingSecret }}
+                  key: {{ .Values.secrets.mongoPasswordKey }}
             - name: MONGO_INITDB_DATABASE
               valueFrom:
                 configMapKeyRef:
                   name: user-app-config
                   key: MONGO_DB
+{{- end }}

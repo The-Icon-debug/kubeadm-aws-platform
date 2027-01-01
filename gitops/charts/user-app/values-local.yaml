@@ -1,0 +1,7 @@
+mongodb:
+  persistence:
+    enabled: true
+    createPV: true
+    storageClassName: manual
+    size: 1Gi
+    hostPath: /mnt/data/mongo

@@ -1,0 +1,6 @@
+mongodb:
+  persistence:
+    enabled: true
+    createPV: false
+    storageClassName: gp3
+    size: 10Gi

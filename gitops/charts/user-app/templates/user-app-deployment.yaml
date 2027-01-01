@@ -1,0 +1,67 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: user-app-deployment
+  namespace: {{ .Release.Namespace }}
+spec:
+  replicas: {{ .Values.app.replicaCount }}
+  selector:
+    matchLabels:
+      app: user-app
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  template:
+    metadata:
+      labels:
+        app: user-app
+    spec:
+      securityContext:
+        {{- toYaml .Values.app.podSecurityContext | nindent 8 }}
+      initContainers:
+        - image: "{{ .Values.initContainer.image }}"
+          imagePullPolicy: {{ .Values.initContainer.pullPolicy }}
+          name: check-mongo-dns
+          env:
+            - name: MONGO_SVC
+              valueFrom:
+                configMapKeyRef:
+                  name: user-app-config
+                  key: MONGO_SVC
+            - name: MONGO_PORT
+              valueFrom:
+                configMapKeyRef:
+                  name: user-app-config
+                  key: MONGO_PORT
+          command:
+            - /bin/sh
+            - -c
+            - 'until nc -z $MONGO_SVC $MONGO_PORT; do echo "checking mongo db service port"; sleep 10; done'
+      containers:
+        - image: "{{ .Values.app.image.repository }}:{{ .Values.app.image.tag }}"
+          imagePullPolicy: {{ .Values.app.image.pullPolicy }}
+          name: user-app
+          ports:
+            - containerPort: {{ .Values.app.containerPort }}
+          resources: {}
+          securityContext:
+            {{- toYaml .Values.app.securityContext | nindent 12 }}
+          envFrom:
+            - configMapRef:
+                name: user-app-config
+            - secretRef:
+                name: {{ .Values.secrets.existingSecret }}
+          readinessProbe:
+            httpGet:
+              path: /health/ready
+              port: {{ .Values.app.containerPort }}
+            initialDelaySeconds: 5
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /health/live
+              port: {{ .Values.app.containerPort }}
+            initialDelaySeconds: 10
+            periodSeconds: 10

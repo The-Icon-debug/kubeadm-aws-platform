@@ -1,0 +1,59 @@
+namespace: user-app
+
+app:
+  replicaCount: 2
+
+  image:
+    repository: iconickyle/user-app
+    tag: c54f4f6734a4a16666089400ece0ec458f4eeed5
+    pullPolicy: IfNotPresent
+
+  containerPort: 4000
+
+  securityContext:
+    runAsUser: 1000
+    runAsGroup: 3000
+    runAsNonRoot: true
+    capabilities:
+      drop:
+        - ALL
+
+  podSecurityContext:
+    fsGroup: 2000
+
+mongodb:
+  enabled: true
+  replicaCount: 1
+
+  image:
+    repository: mongo
+    tag: latest
+    pullPolicy: IfNotPresent
+
+  containerPort: 27017
+
+  persistence:
+    enabled: true
+    createPV: false
+    storageClassName: ""
+    accessModes:
+      - ReadWriteOnce
+    size: 1Gi
+    hostPath: ""
+
+config:
+  MONGO_DB: mydb
+  MONGO_SVC: mongo-svc
+  MONGO_PORT: "27017"
+  PORT: "4000"
+
+secrets:
+  existingSecret: user-app-secret
+  mongoUserKey: MONGO_USER
+  mongoPasswordKey: MONGO_PASSWORD
+  mongoUriKey: MONGO_URI
+  jwtSecretKey: JWT_SECRET
+
+initContainer:
+  image: busybox:latest
+  pullPolicy: IfNotPresent
